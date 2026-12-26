@@ -187,4 +187,191 @@ describe("mock API", () => {
     const err = (await res.json()) as { code: string };
     expect(err.code).toBe("INVALID_LINKED_INVENTORY_ITEM");
   });
+
+  it("trả danh sách công thức kèm các phiên bản và chặn trùng nguyên liệu khác đơn vị (WP 011)", async () => {
+    const resList = await fetch("http://localhost/api/v1/recipes");
+    expect(resList.status).toBe(200);
+    const recipes = (await resList.json()) as Array<{
+      id: string;
+      name: string;
+      recipe_versions: Array<{ id: string; version_no: number; status: string }>;
+    }>;
+    expect(recipes.length).toBeGreaterThanOrEqual(1);
+    expect(recipes[0].recipe_versions.length).toBeGreaterThanOrEqual(3);
+
+    // Tạo phiên bản mới có 2 dòng cùng material (NL-BOT-13) nhưng khác unit (KG vs G) -> 422
+    const resDup = await fetch(`http://localhost/api/v1/recipes/${recipes[0].id}/versions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        output_unit_id: "019a4d89-6c49-7da3-8120-555555555555", // PCS
+        expected_output_qty: "10",
+        recipe_components: [
+          {
+            material_item_id: "019a4d89-7000-7da3-8120-000000000001",
+            unit_id: "019a4d89-6c49-7da3-8120-111111111111", // KG
+            quantity: "2",
+            waste_rate: "0",
+          },
+          {
+            material_item_id: "019a4d89-7000-7da3-8120-000000000001",
+            unit_id: "019a4d89-6c49-7da3-8120-222222222222", // G
+            quantity: "500",
+            waste_rate: "0",
+          },
+        ],
+      }),
+    });
+
+    expect(resDup.status).toBe(422);
+    const dupErr = (await resDup.json()) as { code: string };
+    expect(dupErr.code).toBe("duplicate_recipe_component_material");
+  });
+
+  it("chặn tạo công thức trùng thành phẩm đầu ra (409) và tra cứu phiên bản hiệu lực theo as_of", async () => {
+    // 1. Tạo công thức cho TP-BMHC-01 vốn đã có công thức -> 409 duplicate_recipe_output_item
+    const dupOutputRes = await fetch("http://localhost/api/v1/recipes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Công thức trùng thành phẩm",
+        output_inventory_item_id: "019a4d89-7000-7da3-8120-000000000004", // TP-BMHC-01
+        initial_version: {
+          output_unit_id: "019a4d89-6c49-7da3-8120-555555555555",
+          expected_output_qty: "5",
+          recipe_components: [
+            {
+              material_item_id: "019a4d89-7000-7da3-8120-000000000001",
+              unit_id: "019a4d89-6c49-7da3-8120-111111111111",
+              quantity: "2",
+              waste_rate: "0",
+            },
+          ],
+        },
+      }),
+    });
+    expect(dupOutputRes.status).toBe(409);
+    const dupOutErr = (await dupOutputRes.json()) as { code: string };
+    expect(dupOutErr.code).toBe("duplicate_recipe_output_item");
+
+    // 2. Tra cứu tại ranh giới 2026-06-01T00:00:00Z -> phải trả v2 (half-open interval)
+    const resList = await fetch("http://localhost/api/v1/recipes");
+    const recipes = (await resList.json()) as Array<{ id: string }>;
+    const recipeId = recipes[0].id;
+
+    const effAtBoundary = await fetch(
+      `http://localhost/api/v1/recipes/${recipeId}/versions/effective?as_of=2026-06-01T00:00:00.000Z`,
+    );
+    expect(effAtBoundary.status).toBe(200);
+    const effVer = (await effAtBoundary.json()) as { version_no: number };
+    expect(effVer.version_no).toBe(2);
+
+    // 3. Tra cứu trước thời điểm có hiệu lực -> 404 effective_recipe_version_not_found
+    const effBefore = await fetch(
+      `http://localhost/api/v1/recipes/${recipeId}/versions/effective?as_of=2025-12-01T00:00:00.000Z`,
+    );
+    expect(effBefore.status).toBe(404);
+    const effErr = (await effBefore.json()) as { code: string };
+    expect(effErr.code).toBe("effective_recipe_version_not_found");
+  });
+
+  it("chặn sửa bản đã publish, chặn chồng lấn hiệu lực và giữ bất biến snapshot sau khi đổi catalog", async () => {
+    const resList = await fetch("http://localhost/api/v1/recipes");
+    const recipes = (await resList.json()) as Array<{
+      id: string;
+      recipe_versions: Array<{
+        id: string;
+        version: number;
+        version_no: number;
+        status: string;
+      }>;
+    }>;
+    const recipe = recipes[0];
+    const publishedV2 = recipe.recipe_versions.find((v) => v.version_no === 2)!;
+    const draftV3 = recipe.recipe_versions.find((v) => v.version_no === 3)!;
+
+    // 1. Sửa trực tiếp bản published -> 422
+    const editPublishedRes = await fetch(
+      `http://localhost/api/v1/recipes/${recipe.id}/versions/${publishedV2.id}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          output_unit_id: "019a4d89-6c49-7da3-8120-555555555555",
+          expected_output_qty: "99",
+          version: publishedV2.version,
+          recipe_components: [
+            {
+              material_item_id: "019a4d89-7000-7da3-8120-000000000001",
+              unit_id: "019a4d89-6c49-7da3-8120-111111111111",
+              quantity: "5",
+              waste_rate: "0",
+            },
+          ],
+        }),
+      },
+    );
+    expect(editPublishedRes.status).toBe(422);
+
+    // 2. Publish v3 vào khoảng chồng lấn với v2 (>= 2026-06-01) -> 409
+    const overlapPublishRes = await fetch(
+      `http://localhost/api/v1/recipes/${recipe.id}/versions/${draftV3.id}/publish`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          effective_from: "2026-07-01T00:00:00.000Z",
+          effective_to: null,
+          version: draftV3.version,
+        }),
+      },
+    );
+    expect(overlapPublishRes.status).toBe(409);
+    const overlapErr = (await overlapPublishRes.json()) as { code: string };
+    expect(overlapErr.code).toBe("recipe_version_overlap");
+
+    // 3. Đóng hiệu lực v2 tại 2026-07-01 rồi publish v3 từ 2026-07-01 -> thành công và chụp snapshot
+    const closeRes = await fetch(
+      `http://localhost/api/v1/recipes/${recipe.id}/versions/${publishedV2.id}/close-effective`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          effective_to: "2026-07-01T00:00:00.000Z",
+          version: publishedV2.version,
+        }),
+      },
+    );
+    expect(closeRes.status).toBe(200);
+
+    const validPublishRes = await fetch(
+      `http://localhost/api/v1/recipes/${recipe.id}/versions/${draftV3.id}/publish`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          effective_from: "2026-07-01T00:00:00.000Z",
+          effective_to: null,
+          version: draftV3.version,
+        }),
+      },
+    );
+    expect(validPublishRes.status).toBe(200);
+    const publishedV3 = (await validPublishRes.json()) as {
+      status: string;
+      normalized_output_base_qty: string;
+      recipe_components: Array<{
+        material_item_id: string;
+        conversion_factor_snapshot: string;
+        normalized_base_qty: string;
+      }>;
+    };
+    expect(publishedV3.status).toBe("published");
+    expect(publishedV3.normalized_output_base_qty).toBe("12");
+    const butterComp = publishedV3.recipe_components.find(
+      (c) => c.material_item_id === "019a4d89-7000-7da3-8120-000000000002",
+    )!;
+    expect(butterComp.conversion_factor_snapshot).toBe("0.001");
+    expect(butterComp.normalized_base_qty).toBe("0.9");
+  });
 });

@@ -1,16 +1,24 @@
 import { X } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 
+const sizeClasses = {
+  md: "max-w-lg",
+  lg: "max-w-2xl",
+  xl: "max-w-4xl",
+} as const;
+
 export function Drawer({
   open,
   title,
   children,
   onClose,
+  size = "md",
 }: {
   open: boolean;
   title: string;
   children: React.ReactNode;
   onClose: () => void;
+  size?: keyof typeof sizeClasses;
 }) {
   return (
     <>
@@ -20,7 +28,7 @@ export function Drawer({
         onClick={onClose}
       />
       <aside
-        className={`fixed right-0 top-0 z-50 flex h-full w-full max-w-lg flex-col bg-white shadow-2xl transition-transform ${open ? "translate-x-0" : "translate-x-full"}`}
+        className={`fixed right-0 top-0 z-50 flex h-full w-full ${sizeClasses[size]} flex-col bg-white shadow-2xl transition-transform ${open ? "translate-x-0" : "translate-x-full"}`}
       >
         <header className="flex shrink-0 items-center justify-between border-b p-5">
           <h2 className="text-lg font-bold">{title}</h2>

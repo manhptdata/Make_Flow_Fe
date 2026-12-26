@@ -113,6 +113,17 @@ const baseQueryWithCsrf: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQuery
 export const baseApi = createApi({
   reducerPath: "api",
   baseQuery: baseQueryWithCsrf,
-  tagTypes: ["Session", "Resource", "Dashboard", "Cart", "Jobs", "Unit", "InventoryItem", "Product"],
+  tagTypes: [
+    "Session",
+    "Resource",
+    "Dashboard",
+    "Cart",
+    "Jobs",
+    "Unit",
+    "InventoryItem",
+    "Product",
+    "Recipe",
+    "MaterialReceipt",
+  ],
   endpoints: () => ({}),
 });

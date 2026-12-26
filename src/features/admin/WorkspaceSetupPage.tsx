@@ -85,12 +85,23 @@ export default function WorkspaceSetupPage() {
     const normalizedEmail = data.owner_email.trim().toLowerCase();
 
     try {
-      await provisionWorkspace({
+      const provisioned = await provisionWorkspace({
         tenant_code: normalizedCode,
         tenant_name: data.tenant_name.trim(),
         owner_email: normalizedEmail,
         owner_password: data.owner_password,
       }).unwrap();
+
+      if (provisioned?.material_warehouse_id && typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            "makeflow.material_warehouse_id",
+            provisioned.material_warehouse_id,
+          );
+        } catch {
+          // Bỏ qua nếu trình duyệt chặn storage
+        }
+      }
 
       setCreatedEmail(normalizedEmail);
       setAutoLoginFailed(false);

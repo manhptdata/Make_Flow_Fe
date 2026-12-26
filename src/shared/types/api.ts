@@ -2,7 +2,10 @@ export type EntityStatus =
   | "active"
   | "inactive"
   | "draft"
+  | "published"
+  | "retired"
   | "posted"
+  | "reversed"
   | "completed"
   | "rejected"
   | "pending";
