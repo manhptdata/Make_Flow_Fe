@@ -1,4 +1,14 @@
-export type EntityStatus = "active" | "draft" | "posted" | "completed" | "rejected" | "pending";
+export type EntityStatus =
+  | "active"
+  | "inactive"
+  | "draft"
+  | "published"
+  | "retired"
+  | "posted"
+  | "reversed"
+  | "completed"
+  | "rejected"
+  | "pending";
 
 export interface ListItem {
   id: string;
